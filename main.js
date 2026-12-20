@@ -340,11 +340,16 @@ function setCollapsed(state) {
 
 async function pushQuotes() {
   if (!win || win.isDestroyed()) return;
+  // Each watchlist owns its ticker array. Ignore late results and errors if
+  // the user switched lists while this request was in flight.
+  const tickers = activeTickers();
   try {
-    const quotes = await fetchQuotes(activeTickers());
+    const quotes = await fetchQuotes(tickers);
+    if (tickers !== activeTickers()) return;
     win.webContents.send('quotes', { quotes, ts: Date.now() });
     checkAlerts(quotes);
   } catch (e) {
+    if (tickers !== activeTickers()) return;
     win.webContents.send('quotes-error', String(e?.message || e));
   }
 }
@@ -431,18 +436,26 @@ ipcMain.handle('reorder-tickers', (_e, list) => {
 });
 
 // Watchlists
+function saveWatchlists() {
+  saveConfig();
+  // Tab clicks compare against the renderer’s active watchlist. Publish the
+  // selection immediately so users can switch back before quotes arrive.
+  win.webContents.send('config', config);
+  pushQuotes();
+}
+
 ipcMain.handle('create-watchlist', (_e, name) => {
   name = String(name || '').trim().slice(0, 24);
   if (!name || config.watchlists[name]) return config;
   config.watchlists[name] = [];
   config.activeWatchlist = name;
-  saveConfig(); pushQuotes();
+  saveWatchlists();
   return config;
 });
 ipcMain.handle('switch-watchlist', (_e, name) => {
   if (config.watchlists[name]) {
     config.activeWatchlist = name;
-    saveConfig(); pushQuotes();
+    saveWatchlists();
   }
   return config;
 });
@@ -456,7 +469,7 @@ ipcMain.handle('rename-watchlist', (_e, oldName, newName) => {
   }
   config.watchlists = next;
   if (config.activeWatchlist === oldName) config.activeWatchlist = newName;
-  saveConfig();
+  saveWatchlists();
   return config;
 });
 ipcMain.handle('delete-watchlist', async (_e, name) => {
@@ -473,7 +486,7 @@ ipcMain.handle('delete-watchlist', async (_e, name) => {
   if (config.activeWatchlist === name) {
     config.activeWatchlist = Object.keys(config.watchlists)[0];
   }
-  saveConfig(); pushQuotes();
+  saveWatchlists();
   return config;
 });
 

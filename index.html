@@ -808,6 +808,15 @@ function renderTabs() {
 }
 
 // ─── Summary ─────────────────────────────────────────────────────
+// Both extremes can have the same sign on an all-green or all-red day.
+// Only the arrow and percentage take the sign color. The ticker inherits the default.
+function summaryMover(title, { symbol, changePct }) {
+  const direction = changePct > 0 ? 'up' : changePct < 0 ? 'down' : '';
+  const arrow = changePct > 0 ? '↑' : changePct < 0 ? '↓' : '→';
+  const value = (changePct > 0 ? '+' : '') + changePct.toFixed(1) + '%';
+  return `<span class="summary-stat" title="${title}"><span><span class="${direction}">${arrow}</span>${escapeHtml(symbol)}</span> <b class="${direction}">${value}</b></span>`;
+}
+
 function renderSummary(quotes) {
   const valid = quotes.filter(q => !q.error && q.changePct != null);
   if (!valid.length) { $('summary').style.display = 'none'; return; }
@@ -820,8 +829,8 @@ function renderSummary(quotes) {
   $('summary').innerHTML = `
     <span class="summary-stat"><span class="up">▲${up}</span> · <span class="down">▼${down}</span></span>
     <span class="summary-stat">Avg <b class="${avg >= 0 ? 'up' : 'down'}">${avg >= 0 ? '+' : ''}${avg.toFixed(2)}%</b></span>
-    <span class="summary-stat" title="Top gainer">↑${top.symbol} <b class="up">${top.changePct >= 0 ? '+' : ''}${top.changePct.toFixed(1)}%</b></span>
-    <span class="summary-stat" title="Top loser">↓${bot.symbol} <b class="down">${bot.changePct >= 0 ? '+' : ''}${bot.changePct.toFixed(1)}%</b></span>
+    ${summaryMover('Top gainer', top)}
+    ${summaryMover('Top loser', bot)}
   `;
 }
 
@@ -1225,6 +1234,12 @@ function promptModal(title, initial, cb) {
 
 // ─── IPC ─────────────────────────────────────────────────────────
 window.widget.onConfig((c) => {
+  if (cfg.activeWatchlist !== c.activeWatchlist) {
+    // The config handler below would otherwise redraw the previous list’s quotes.
+    lastQuotesArr = [];
+    renderSummary([]);
+    $('list').textContent = $('pillContent').textContent = 'Loading…';
+  }
   cfg = c;
 
   // Settings UI sync
