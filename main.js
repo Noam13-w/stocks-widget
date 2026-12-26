@@ -26,6 +26,16 @@ const DEFAULT_CONFIG = {
   collapsed: false,
 };
 
+// Object keys sort numeric names first. Keep the user's tab order separately,
+// filling in missing names for older configs and partially edited imports.
+function normalizeWatchlistOrder(settings) {
+  const remaining = new Set(Object.keys(settings.watchlists));
+  const saved = Array.isArray(settings.watchlistOrder) ? settings.watchlistOrder : [];
+  // Set.delete succeeds only for the first occurrence of a known name.
+  // Append any unlisted watchlists in their original order.
+  settings.watchlistOrder = saved.filter(name => remaining.delete(name)).concat([...remaining]);
+}
+
 function loadConfig() {
   let raw = {};
   try { raw = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')); } catch {}
@@ -44,6 +54,7 @@ function loadConfig() {
       merged.watchlists[merged.activeWatchlist] = [];
     }
   }
+  normalizeWatchlistOrder(merged);
   return merged;
 }
 
@@ -435,6 +446,7 @@ ipcMain.handle('create-watchlist', (_e, name) => {
   name = String(name || '').trim().slice(0, 24);
   if (!name || config.watchlists[name]) return config;
   config.watchlists[name] = [];
+  config.watchlistOrder.push(name);
   config.activeWatchlist = name;
   saveConfig(); pushQuotes();
   return config;
@@ -446,15 +458,24 @@ ipcMain.handle('switch-watchlist', (_e, name) => {
   }
   return config;
 });
+ipcMain.handle('reorder-watchlists', (_e, order) => {
+  // Reject stale drops if a list was added, renamed or deleted during the drag.
+  const names = new Set(Object.keys(config.watchlists));
+  if (!Array.isArray(order) || order.length !== names.size ||
+      !order.every(name => names.delete(name))) return;
+  config.watchlistOrder = order;
+  saveConfig();
+  // Moving tabs leaves the active quotes and refresh schedule unchanged.
+  win.webContents.send('config', config);
+});
+
 ipcMain.handle('rename-watchlist', (_e, oldName, newName) => {
   newName = String(newName || '').trim().slice(0, 24);
   if (!newName || !config.watchlists[oldName] || config.watchlists[newName]) return config;
-  // Preserve insertion order
-  const next = {};
-  for (const k of Object.keys(config.watchlists)) {
-    next[k === oldName ? newName : k] = config.watchlists[k];
-  }
-  config.watchlists = next;
+  // Rename in place in the display order so the tab keeps its position.
+  config.watchlists[newName] = config.watchlists[oldName];
+  delete config.watchlists[oldName];
+  config.watchlistOrder = config.watchlistOrder.map(name => name === oldName ? newName : name);
   if (config.activeWatchlist === oldName) config.activeWatchlist = newName;
   saveConfig();
   return config;
@@ -470,8 +491,9 @@ ipcMain.handle('delete-watchlist', async (_e, name) => {
   });
   if (result.response !== 0) return config;
   delete config.watchlists[name];
+  config.watchlistOrder = config.watchlistOrder.filter(item => item !== name);
   if (config.activeWatchlist === name) {
-    config.activeWatchlist = Object.keys(config.watchlists)[0];
+    config.activeWatchlist = config.watchlistOrder[0];
   }
   saveConfig(); pushQuotes();
   return config;
@@ -545,7 +567,9 @@ ipcMain.handle('import-config', async () => {
       raw.activeWatchlist = 'Default';
       delete raw.tickers;
     }
-    config = { ...DEFAULT_CONFIG, ...raw };
+    const imported = { ...DEFAULT_CONFIG, ...raw };
+    normalizeWatchlistOrder(imported);
+    config = imported;
     saveConfig(); startTimer();
     win.webContents.send('config', config);
     pushQuotes();

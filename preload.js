@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('widget', {
   fetchChart:     (sym, range) => ipcRenderer.invoke('fetch-chart', sym, range),
 
   // Watchlists
+  reorderWatchlists: (order) => ipcRenderer.invoke('reorder-watchlists', order),
   createWatchlist: (name) => ipcRenderer.invoke('create-watchlist', name),
   switchWatchlist: (name) => ipcRenderer.invoke('switch-watchlist', name),
   renameWatchlist: (oldName, newName) => ipcRenderer.invoke('rename-watchlist', oldName, newName),
