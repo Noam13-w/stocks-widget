@@ -93,6 +93,9 @@
     border: 1px solid transparent;
     display: inline-flex; align-items: center; gap: 5px;
   }
+  .tab.dragging { opacity: 0.45; }
+  .tab.insert-before { box-shadow: -2px 0 var(--accent); }
+  .tab.insert-after { box-shadow: 2px 0 var(--accent); }
   .tab:hover { background: var(--panel-hover); color: var(--text); }
   .tab.active {
     background: var(--panel-strong); color: var(--text);
@@ -783,15 +786,73 @@ function applySort(quotes) {
 
 // ─── Tabs (watchlists) ───────────────────────────────────────────
 function renderTabs() {
-  const names = Object.keys(cfg.watchlists);
+  const names = cfg.watchlistOrder;
   $('tabs').innerHTML = names.map(name => `
-    <div class="tab ${name === cfg.activeWatchlist ? 'active' : ''}" data-name="${escapeHtml(name)}">
+    <div draggable="true" title="Drag to reorder" class="tab ${name === cfg.activeWatchlist ? 'active' : ''}" data-name="${escapeHtml(name)}">
       <span>${escapeHtml(name)}</span>
       <span class="count">${cfg.watchlists[name].length}</span>
     </div>
   `).join('') + `<div class="tab-add" id="tabAdd" title="New watchlist">+</div>`;
 
-  $('tabs').querySelectorAll('.tab').forEach(el => {
+  const bar = $('tabs');
+  const tabs = [...bar.querySelectorAll('.tab')];
+  // Keep tab drags local to this render. Ticker rows and external drags
+  // must never trigger a watchlist reorder.
+  let dragged = null;
+  function clearMarker() {
+    tabs.forEach(tab => tab.classList.remove('insert-before', 'insert-after'));
+  }
+  // Use tab midpoints so either end of the strip and gaps are drop targets.
+  function insertionIndex(x) {
+    const index = tabs.findIndex(tab => {
+      const rect = tab.getBoundingClientRect();
+      return x < rect.left + rect.width / 2;
+    });
+    return index < 0 ? tabs.length : index;
+  }
+  bar.ondragover = e => {
+    if (!dragged) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    // Scroll before measuring the gaps so the marker tracks newly visible tabs.
+    const bounds = bar.getBoundingClientRect();
+    if (e.clientX < bounds.left + 22) bar.scrollLeft -= 16;
+    else if (e.clientX > bounds.right - 22) bar.scrollLeft += 16;
+    clearMarker();
+    const index = insertionIndex(e.clientX);
+    if (index === tabs.length) tabs[index - 1].classList.add('insert-after');
+    else tabs[index].classList.add('insert-before');
+  };
+  bar.ondragleave = e => {
+    if (!bar.contains(e.relatedTarget)) clearMarker();
+  };
+  bar.ondrop = e => {
+    if (!dragged) return;
+    e.preventDefault();
+    clearMarker();
+    const from = tabs.indexOf(dragged);
+    const gap = insertionIndex(e.clientX);
+    // Gaps are measured before removal. Moving right shifts the target
+    // one slot left when the source tab is taken out.
+    const to = gap > from ? gap - 1 : gap;
+    if (from === to) return;
+    const order = [...names];
+    order.splice(from, 1);
+    order.splice(to, 0, names[from]);
+    window.widget.reorderWatchlists(order);
+  };
+  tabs.forEach(el => {
+    el.ondragstart = e => {
+      dragged = el;
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('application/x-watchlist', el.dataset.name);
+      el.classList.add('dragging');
+    };
+    el.ondragend = () => {
+      dragged = null;
+      el.classList.remove('dragging');
+      clearMarker();
+    };
     el.onclick = () => {
       if (el.dataset.name === cfg.activeWatchlist) return;
       window.widget.switchWatchlist(el.dataset.name);
